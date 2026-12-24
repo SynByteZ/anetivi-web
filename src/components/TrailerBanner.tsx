@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { api, type EpisodePreview } from '../api';
-import { SpritePreview } from './SpritePreview';
+import { api } from '../api';
 
 interface TrailerBannerProps {
   animeId: string;
@@ -12,13 +11,14 @@ interface TrailerBannerProps {
   fallbackUrl: string;
   alt: string;
   muted: boolean;
+  onVideoReadyChange?: (ready: boolean) => void;
 }
 
 /**
- * Plays a clean, zero-overlay, edge-to-edge looping preview in the Detail banner.
- * Uses native <video> + hls.js when a direct streamUrl is available (local Playwright backend),
- * or instant episode storyboard frames (SpritePreview) on Cloudflare Pages — zero YouTube UI,
- * zero pause buttons, zero logos, and zero black bars.
+ * Displays a razor-sharp, full-resolution HD banner with smooth cinematic motion
+ * and upgrades to zero-overlay native <video> + hls.js when a direct HD streamUrl
+ * is available. Never stretches low-res 160x90 sprites across the full-width hero
+ * and never renders YouTube iframes.
  */
 export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   animeId,
@@ -27,15 +27,15 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   fallbackUrl,
   alt,
   muted,
+  onVideoReadyChange,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [ready, setReady] = useState(false);
-  const [preview, setPreview] = useState<EpisodePreview | null>(null);
 
   useEffect(() => {
     setReady(false);
-    setPreview(null);
+    onVideoReadyChange?.(false);
     let cancelled = false;
 
     const video = videoRef.current;
@@ -47,11 +47,7 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
 
     api.episode(animeId, ep)
       .then((res) => {
-        if (cancelled) return;
-        if (res.preview?.spriteUrl && res.preview.frames?.length) {
-          setPreview(res.preview);
-        }
-        if (!res.streamUrl) return;
+        if (cancelled || !res.streamUrl) return;
         const v = videoRef.current;
         if (!v) return;
 
@@ -69,20 +65,21 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
           hlsRef.current = null;
         }
 
+        const markReady = () => {
+          if (!cancelled) {
+            setReady(true);
+            onVideoReadyChange?.(true);
+          }
+        };
+
         const startPlay = () => {
           if (cancelled) return;
           v.muted = muted;
           v.play()
-            .then(() => {
-              if (!cancelled) setReady(true);
-            })
+            .then(markReady)
             .catch(() => {
               v.muted = true;
-              v.play()
-                .then(() => {
-                  if (!cancelled) setReady(true);
-                })
-                .catch(() => {});
+              v.play().then(markReady).catch(() => {});
             });
         };
 
@@ -139,9 +136,6 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
           }
         }}
       />
-      {preview && !ready && (
-        <SpritePreview preview={preview} className="detail-trailer-sprite" intervalMs={800} />
-      )}
       <video
         ref={videoRef}
         className={`detail-trailer-video ${ready ? 'is-ready' : ''}`}
@@ -150,10 +144,13 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
         muted
         playsInline
         disablePictureInPicture
-        onLoadedData={() => setReady(true)}
-        onPlaying={() => setReady(true)}
+        onLoadedData={() => { setReady(true); onVideoReadyChange?.(true); }}
+        onPlaying={() => { setReady(true); onVideoReadyChange?.(true); }}
         onTimeUpdate={(e) => {
-          if (!ready && e.currentTarget.currentTime > 0) setReady(true);
+          if (!ready && e.currentTarget.currentTime > 0) {
+            setReady(true);
+            onVideoReadyChange?.(true);
+          }
         }}
       />
     </>

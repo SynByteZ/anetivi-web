@@ -1011,6 +1011,7 @@ export const App: React.FC = () => {
               <h1>{displayTitle(selected, state.titleLang)}</h1>
               <div className="facts">
                 {[selected.premiere, selected.status, `${total} ${total === 1 ? 'episode' : 'episodes'}`]
+                  .map((s) => (s || '').replace(/&nbsp;?/gi, ' ').trim())
                   .filter(Boolean)
                   .join('   •   ')}
               </div>
