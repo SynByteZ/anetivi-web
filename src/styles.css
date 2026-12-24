@@ -562,9 +562,22 @@ html[data-theme='light'] .card.is-previewing .cover {
   opacity: 1;
 }
 
-.card:hover .cover > img {
-  transform: scale(1.07);
-  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+.card-preview-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  transform: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+  z-index: 2;
+  background: #000;
+}
+
+.card-preview-iframe.is-ready {
+  opacity: 1;
 }
 
 .rail .card-continue {
@@ -861,7 +874,7 @@ html[data-theme='light'] .card.is-previewing .cover {
   flex-direction: column;
   justify-content: flex-end;
   overflow: hidden;
-  background: #0b0b12;
+  background: var(--bg);
   padding-top: 84px;
   padding-bottom: 26px;
 }
@@ -902,12 +915,13 @@ html[data-theme='light'] .card.is-previewing .cover {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: max(100%, 177.78vh);
-  height: max(100%, 56.25vw);
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
   min-width: 100%;
   min-height: 100%;
   border: 0;
-  transform: translate(-50%, -50%) scale(1.18);
+  transform: translate(-50%, -50%) scale(1.22);
   transform-origin: center;
   opacity: 0;
   transition: opacity 0.65s ease;
@@ -926,9 +940,10 @@ html[data-theme='light'] .card.is-previewing .cover {
   z-index: 1;
   background: linear-gradient(
     180deg,
-    rgba(5, 5, 8, 0.28) 0%,
-    rgba(5, 5, 8, 0.12) 42%,
-    rgba(5, 5, 8, 0.72) 76%,
+    rgba(5, 5, 8, 0.25) 0%,
+    rgba(5, 5, 8, 0.08) 38%,
+    rgba(5, 5, 8, 0.55) 68%,
+    rgba(5, 5, 8, 0.9) 88%,
     var(--bg) 100%
   );
   pointer-events: none;
