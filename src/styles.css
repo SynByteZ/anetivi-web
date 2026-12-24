@@ -562,22 +562,9 @@ html[data-theme='light'] .card.is-previewing .cover {
   opacity: 1;
 }
 
-.card-preview-iframe {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  transform: scale(1.65);
-  transform-origin: center;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.card-preview-iframe.is-ready {
-  opacity: 1;
+.card:hover .cover > img {
+  transform: scale(1.07);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .rail .card-continue {
@@ -904,6 +891,7 @@ html[data-theme='light'] .card.is-previewing .cover {
   opacity: 0;
   transition: opacity 0.45s ease;
   pointer-events: none;
+  z-index: 0;
 }
 
 .detail-trailer-video.is-ready {
@@ -912,16 +900,19 @@ html[data-theme='light'] .card.is-previewing .cover {
 
 .detail-trailer-iframe {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 177.78vh);
+  height: max(100%, 56.25vw);
+  min-width: 100%;
+  min-height: 100%;
   border: 0;
-  transform: scale(1.3);
+  transform: translate(-50%, -50%) scale(1.18);
   transform-origin: center;
   opacity: 0;
-  transition: opacity 0.45s ease;
+  transition: opacity 0.65s ease;
   pointer-events: none;
-  z-index: 1;
+  z-index: 0;
 }
 
 .detail-trailer-iframe.is-ready {
@@ -932,7 +923,14 @@ html[data-theme='light'] .card.is-previewing .cover {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(5, 5, 8, 0.25) 0%, rgba(5, 5, 8, 0.2) 45%, rgba(5, 5, 8, 0.78) 78%, var(--bg) 100%);
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(5, 5, 8, 0.28) 0%,
+    rgba(5, 5, 8, 0.12) 42%,
+    rgba(5, 5, 8, 0.72) 76%,
+    var(--bg) 100%
+  );
   pointer-events: none;
 }
 

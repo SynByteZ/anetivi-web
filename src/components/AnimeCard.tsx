@@ -28,9 +28,8 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
   const [src, setSrc] = useState(() => imgSrc(title, preferBanner));
   const [broken, setBroken] = useState(false);
 
-  // Disney+ Hotstar style hover trailer preview
+  // Disney+ Hotstar style hover trailer preview (native HLS stream only; avoids YouTube UI chrome inside tiny cards)
   const [previewUrl, setPreviewUrl] = useState<string>('');
-  const [previewYtId, setPreviewYtId] = useState<string>('');
   const [previewReady, setPreviewReady] = useState(false);
   const hoverTimerRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -54,7 +53,6 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
     }
     setPreviewReady(false);
     setPreviewUrl('');
-    setPreviewYtId('');
   };
 
   useEffect(() => () => stopPreview(), []);
@@ -105,29 +103,15 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
   const handlePointerEnter = () => {
     activeHoverRef.current = true;
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    // Trigger preview in 80ms (< 100ms)
+    // Trigger preview in 80ms (< 100ms) when direct HLS stream is available
     hoverTimerRef.current = window.setTimeout(() => {
       if (!activeHoverRef.current) return;
-      // Fast official YouTube trailer lookup (cached per title)
-      if (title.trailerId) {
-        setPreviewYtId(title.trailerId);
-      } else if (title.name) {
-        api.meta(title.name)
-          .then((m) => {
-            if (activeHoverRef.current && m?.trailerId) {
-              setPreviewYtId(m.trailerId);
-            }
-          })
-          .catch(() => {});
-      }
-      // Prefer direct HLS preview when local Playwright backend provides streamUrl
       api.episode(title.id, ep || 1)
         .then((res) => {
           if (!activeHoverRef.current || !res.streamUrl) return;
           const p = new URLSearchParams({ url: res.streamUrl });
           if (res.headers?.referer) p.set('referer', res.headers.referer);
           if (res.headers?.origin) p.set('origin', res.headers.origin);
-          setPreviewYtId('');
           setPreviewUrl(`/api/proxy?${p.toString()}`);
         })
         .catch(() => {});
@@ -170,16 +154,6 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
                 setBroken(true);
               }
             }}
-          />
-        )}
-        {previewYtId && !previewUrl && (
-          <iframe
-            className={`card-preview-iframe ${previewReady ? 'is-ready' : ''}`}
-            src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(previewYtId)}?autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(previewYtId)}&controls=0&modestbranding=1&rel=0&playsinline=1&iv_load_policy=3&disablekb=1&fs=0`}
-            title={`${shownTitle} preview`}
-            allow="autoplay; encrypted-media"
-            referrerPolicy="strict-origin-when-cross-origin"
-            onLoad={() => { if (activeHoverRef.current) window.setTimeout(() => { if (activeHoverRef.current) setPreviewReady(true); }, 250); }}
           />
         )}
         {previewUrl && (

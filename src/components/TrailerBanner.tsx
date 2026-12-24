@@ -166,7 +166,7 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
           title={`${alt} trailer`}
           allow="autoplay; encrypted-media"
           referrerPolicy="strict-origin-when-cross-origin"
-          onLoad={() => window.setTimeout(() => setYtReady(true), 250)}
+          onLoad={() => window.setTimeout(() => setYtReady(true), 1100)}
         />
       )}
       <video
