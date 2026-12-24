@@ -1,3 +1,11 @@
+const ANIKOTO = 'https://anikoto.cz';
+const UA = 'Anipek/1.0 (Web catalogue reader)';
+const FILTERS = new Set([
+  'keyword', 'genre[]', 'season[]', 'year[]', 'term_type[]',
+  'status[]', 'language[]', 'rating[]', 'sort', 'source[]',
+  'ep_min', 'ep_max', 'page',
+]);
+
 const FALLBACK_GIPHY = [
   { id: 'hype', label: 'Hype', url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExaXJqdzR1cDFlcXB0OHp2cG5qOWJ4dHJpOTNiaTZrOTk1NW56ZzE2diZlcD12MV9naWZzX3NlYXJjaCZjdD1n/naiatn5LxTOsU/giphy.gif' },
   { id: 'clap', label: 'Clap', url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExaDl1Yzh6dWJrdDhlZ3lrcnM3NHBqOW1oYWV6YnE0NXd6bDZpMThzOCZlcD12MV9naWZzX3NlYXJjaCZjdD1n/Diym3aZO1dHzO/giphy.gif' },
@@ -99,6 +107,271 @@ async function loadComments(db, animeId) {
     });
   }
   return items;
+}
+
+async function fetchHtml(targetUrl) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14000);
+  try {
+    const res = await fetch(targetUrl, {
+      headers: {
+        'User-Agent': UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function decodeEntities(str = '') {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCharCode(parseInt(n, 16)));
+}
+
+function stripTags(html = '') {
+  return decodeEntities(html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+}
+
+function slug(link = '') {
+  const m = link.match(/\/watch\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : '';
+}
+
+function absUrl(raw = '') {
+  if (!raw) return '';
+  const u = decodeEntities(raw).trim();
+  if (u.startsWith('http://') || u.startsWith('https://')) return u;
+  if (u.startsWith('//')) return 'https:' + u;
+  try {
+    return new URL(u, ANIKOTO).toString();
+  } catch {
+    return u;
+  }
+}
+
+function seriesName(title = '') {
+  return title
+    .replace(/\s+(?:season\s+\d+|\d+(?:st|nd|rd|th)\s+season)(?:\s*[:–-].*)?$/i, '')
+    .trim();
+}
+
+function cleanSearchTitle(raw = '') {
+  return raw
+    .replace(/\s+(?:season\s+\d+|\d+(?:st|nd|rd|th)\s+season)(?:\s*[:–-].*)?$/i, '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .trim();
+}
+
+function extractNum(html, cls) {
+  const m = html.match(new RegExp(`class="[^"]*ep-status\\s+${cls}[^"]*"[^>]*>([\\s\\S]*?)<\\/span>\\s*<\\/span>`, 'i'))
+    || html.match(new RegExp(`class="[^"]*ep-status\\s+${cls}[^"]*"[^>]*>([\\s\\S]*?)<\\/span>`, 'i'));
+  if (!m) return 0;
+  const n = parseInt(stripTags(m[1]), 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function sliceBetween(html, startMarker, endMarkers = []) {
+  const s = html.indexOf(startMarker);
+  if (s < 0) return '';
+  let end = html.length;
+  for (const marker of endMarkers) {
+    const idx = html.indexOf(marker, s + startMarker.length);
+    if (idx > s && idx < end) end = idx;
+  }
+  return html.slice(s, end);
+}
+
+function parseItemCards(sectionHtml) {
+  if (!sectionHtml) return [];
+  const result = [];
+  const seen = new Set();
+  const blocks = sectionHtml.split(/<div\s+class="item\b[^"]*"[^>]*>/i).slice(1);
+  for (const block of blocks) {
+    const nameLink = block.match(/<a\b[^>]*class="[^"]*\bname\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
+      || block.match(/<a\b[^>]*href="([^"]+)"[^>]*class="[^"]*\bname\b[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+    const anyWatch = nameLink || block.match(/<a\b[^>]*href="([^"]*\/watch\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!anyWatch) continue;
+    const id = slug(anyWatch[1]);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    const imgMatch = block.match(/<img\b[^>]*src="([^"]+)"[^>]*>/i);
+    const rightMatch = block.match(/class="right"[^>]*>([\s\S]*?)<\/div>/i);
+    const genreSection = block.match(/class="genre"[^>]*>([\s\S]*?)<\/div>/i);
+    const genres = [];
+    if (genreSection) {
+      const gRe = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
+      let gm;
+      while ((gm = gRe.exec(genreSection[1])) !== null) {
+        const g = stripTags(gm[1]);
+        if (g) genres.push(g);
+      }
+    }
+    const name = nameLink ? stripTags(nameLink[2]) : '';
+    const altMatch = block.match(/<img\b[^>]*alt="([^"]*)"/i);
+    result.push({
+      id,
+      name: name || (altMatch ? decodeEntities(altMatch[1]).trim() : id),
+      origin: 'Anikoto',
+      img: absUrl(imgMatch ? imgMatch[1] : ''),
+      format: rightMatch ? stripTags(rightMatch[1]) : '',
+      sub: extractNum(block, 'sub'),
+      dub: extractNum(block, 'dub'),
+      total: extractNum(block, 'total'),
+      genre: genres.join(' · '),
+    });
+  }
+  return result;
+}
+
+function parseRankedCards(sectionHtml) {
+  if (!sectionHtml) return [];
+  const result = [];
+  const seen = new Set();
+  const re = /<a\b[^>]*class="item\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(sectionHtml)) !== null) {
+    const id = slug(m[1]);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const block = m[2];
+    const nameMatch = block.match(/class="name\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const imgMatch = block.match(/<img\b[^>]*src="([^"]+)"[^>]*>/i);
+    const dotMatch = block.match(/class="dot"[^>]*>([\s\S]*?)<\/span>/i);
+    result.push({
+      id,
+      name: nameMatch ? stripTags(nameMatch[1]) : id,
+      origin: 'Anikoto',
+      img: absUrl(imgMatch ? imgMatch[1] : ''),
+      format: dotMatch ? stripTags(dotMatch[1]) : '',
+      sub: extractNum(block, 'sub'),
+      dub: extractNum(block, 'dub'),
+      total: extractNum(block, 'total'),
+      genre: '',
+    });
+  }
+  return result;
+}
+
+function parseFeaturedSlides(sectionHtml, titleMap) {
+  if (!sectionHtml) return [];
+  const featured = [];
+  const seen = new Set();
+  const slides = sectionHtml.split(/<div\s+class="swiper-slide"[^>]*>/i).slice(1);
+  for (const slide of slides) {
+    const linkMatch = slide.match(/<a\b[^>]*href="([^"]*\/watch\/[^"]+)"/i);
+    const coverMatch = slide.match(/class="cover"[\s\S]*?<img\b[^>]*src="([^"]+)"(?:[^>]*alt="([^"]*)")?/i);
+    if (!linkMatch || !coverMatch) continue;
+    const id = slug(linkMatch[1]);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const banner = absUrl(coverMatch[1]);
+    let item = titleMap.get(id);
+    if (!item) {
+      const titleMatch = slide.match(/class="ak-title\b[^"]*"[^>]*>([\s\S]*?)<\/h2>/i);
+      const formatMatch = slide.match(/class="it"[^>]*>([\s\S]*?)<\/span>/i);
+      const descMatch = slide.match(/class="ak-desc"[^>]*>([\s\S]*?)<\/div>/i);
+      item = {
+        id,
+        name: titleMatch ? stripTags(titleMatch[1]) : decodeEntities(coverMatch[2] || id).trim(),
+        format: formatMatch ? stripTags(formatMatch[1]) : '',
+        img: banner,
+        desc: descMatch ? stripTags(descMatch[1]) : '',
+      };
+    }
+    featured.push({ ...item, banner });
+  }
+  return featured;
+}
+
+function parseDetailHtml(id, html) {
+  const wInfo = sliceBetween(html, 'id="w-info"', ['id="w-episodes"', 'id="w-comments"', '<footer']);
+  if (!wInfo) throw new Error('Title information unavailable');
+  const h1Match = wInfo.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  if (!h1Match) throw new Error('Title information unavailable');
+  const name = stripTags(h1Match[1]);
+  const descMatch = wInfo.match(/class="synopsis[\s\S]*?class="content"[^>]*>([\s\S]*?)<\/div>/i);
+  const statusMatch = wInfo.match(/<a\b[^>]*href="[^"]*\/status\/[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+  const premMatch = wInfo.match(/<a\b[^>]*href="[^"]*\/filter\?season[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+  const imgMatch = wInfo.match(/<img\b[^>]*src="([^"]+)"/i);
+  const genres = [];
+  const gRe = /<a\b[^>]*href="[^"]*\/genre\/[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+  let gm;
+  while ((gm = gRe.exec(wInfo)) !== null) {
+    const g = stripTags(gm[1]);
+    if (g) genres.push(g);
+  }
+  return {
+    id,
+    name,
+    desc: descMatch ? stripTags(descMatch[1]) : '',
+    genre: genres.join(' · '),
+    status: statusMatch ? stripTags(statusMatch[1]) : '',
+    premiere: premMatch ? stripTags(premMatch[1]) : '',
+    img: absUrl(imgMatch ? imgMatch[1] : ''),
+    seasons: [],
+  };
+}
+
+async function fetchAniListMeta(rawTitle) {
+  const search = cleanSearchTitle(rawTitle) || rawTitle;
+  if (!search) return null;
+  try {
+    const query = `query($search: String) {
+      Media(search: $search, type: ANIME) {
+        id
+        title { english romaji native }
+        description(asHtml: false)
+        bannerImage
+        genres
+        seasonYear
+        trailer { id site }
+      }
+    }`;
+    const r = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { search } }),
+    });
+    if (!r.ok) return null;
+    const data = await r.json();
+    const m = data?.data?.Media;
+    if (!m) return null;
+    return {
+      titleEnglish: m.title?.english || m.title?.romaji || rawTitle,
+      titleJapanese: m.title?.native || m.title?.romaji || rawTitle,
+      titleRomaji: m.title?.romaji || rawTitle,
+      aniDesc: (m.description || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+      bannerImage: m.bannerImage || '',
+      seasonYear: m.seasonYear || null,
+      trailerId: m.trailer?.site === 'youtube' ? m.trailer.id : '',
+      trailerSite: m.trailer?.site || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readAssetJson(env, request, file) {
+  try {
+    if (!env.ASSETS) return [];
+    const r = await env.ASSETS.fetch(new URL(`/${file}`, request.url));
+    if (!r.ok) return [];
+    return await r.json();
+  } catch {
+    return [];
+  }
 }
 
 export async function onRequest(context) {
@@ -305,6 +578,135 @@ export async function onRequest(context) {
           img: s.media?.coverImage?.medium || '',
         }));
       return json({ items: rows });
+    }
+
+    // --- Live Catalogue (/home, /search, /detail/:id, /meta) ---
+    if (route === 'home' && method === 'GET') {
+      try {
+        const html = await fetchHtml(`${ANIKOTO}/home`);
+        const recentSec = sliceBetween(html, 'id="recent-update"', ['id="upcoming-anime"', 'id="top-anime"', '<aside', '<footer']);
+        const upcomingSec = sliceBetween(html, 'id="upcoming-anime"', ['id="top-anime"', '<aside', '<footer']);
+        const topSec = sliceBetween(html, 'id="top-anime"', ['class="tab-content" data-name="week"', 'class="tab-content" data-name="month"', '<footer']);
+        const hotSec = sliceBetween(html, 'id="hotest"', ['id="recent-update"', '<main', '<div class="container"']);
+
+        const rows = parseItemCards(recentSec);
+        const ranked = parseRankedCards(topSec);
+        const titleMap = new Map();
+        for (const group of [ranked, rows]) {
+          for (const item of group) titleMap.set(item.id, item);
+        }
+        const featured = parseFeaturedSlides(hotSec, titleMap);
+        const upcoming = parseItemCards(upcomingSec);
+
+        if (!rows.length) throw new Error('Empty catalogue');
+        return json({ items: rows, featured, ranked, upcoming, offline: false }, 200, {
+          'Cache-Control': 'no-store',
+        });
+      } catch (err) {
+        const [featured, seed, cat1] = await Promise.all([
+          readAssetJson(env, request, 'featured.json'),
+          readAssetJson(env, request, 'seed.json'),
+          readAssetJson(env, request, 'catalogue1.json'),
+        ]);
+        return json({
+          items: seed.length ? seed : cat1,
+          featured,
+          ranked: cat1.slice(0, 12),
+          upcoming: [],
+          offline: true,
+          error: err?.message || 'Catalogue fetch failed',
+        }, 200, { 'Cache-Control': 'no-store' });
+      }
+    }
+
+    if (route === 'search' && method === 'GET') {
+      try {
+        const u = new URL(`${ANIKOTO}/filter`);
+        for (const [k, v] of url.searchParams.entries()) {
+          if (!FILTERS.has(k) || !v) continue;
+          u.searchParams.append(k, v);
+        }
+        const html = await fetchHtml(u.toString());
+        if (!html.includes('form class="filters"')) throw new Error('Unexpected search page');
+        const listSec = sliceBetween(html, 'id="list-items"', ['class="pre-pagination"', '<nav class="navigation"', '<aside', '<footer']);
+        const items = parseItemCards(listSec);
+        const next = /rel="next"|class="next"[^>]*>\s*<a|aria-label="Next"/i.test(html)
+          || /class="page-item active"[\s\S]*?<\/li>\s*<li class="page-item">\s*<a[^>]*href="/i.test(html);
+        return json({ items, next, offline: false }, 200, {
+          'Cache-Control': 'public, max-age=60',
+        });
+      } catch {
+        const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
+        const keyword = (url.searchParams.get('keyword') || '').toLowerCase();
+        const lang = url.searchParams.get('language[]') || '';
+        const termType = (url.searchParams.get('term_type[]') || '').toLowerCase();
+        const [cat1, cat2, cat3, seed, featured] = await Promise.all([
+          readAssetJson(env, request, 'catalogue1.json'),
+          readAssetJson(env, request, 'catalogue2.json'),
+          readAssetJson(env, request, 'catalogue3.json'),
+          readAssetJson(env, request, 'seed.json'),
+          readAssetJson(env, request, 'featured.json'),
+        ]);
+        const map = new Map();
+        for (const item of [...cat1, ...cat2, ...cat3, ...seed, ...featured]) {
+          if (item?.id && !map.has(item.id)) map.set(item.id, item);
+        }
+        let items = Array.from(map.values());
+        if (keyword) items = items.filter((t) => (t.name || '').toLowerCase().includes(keyword));
+        if (lang === 'sub') items = items.filter((t) => (t.sub || 0) > 0);
+        if (lang === 'dub') items = items.filter((t) => (t.dub || 0) > 0);
+        if (termType) items = items.filter((t) => (t.format || '').toLowerCase().includes(termType));
+        const pageSize = 24;
+        return json({
+          items: items.slice((page - 1) * pageSize, page * pageSize),
+          next: page * pageSize < items.length,
+          offline: true,
+        });
+      }
+    }
+
+    if (pathParts[0] === 'detail' && pathParts[1] && method === 'GET') {
+      const id = pathParts[1];
+      if (!/^[A-Za-z0-9_-]{1,180}$/.test(id)) return json({ error: 'Invalid title ID' }, 400);
+      try {
+        const html = await fetchHtml(`${ANIKOTO}/watch/${id}`);
+        const result = parseDetailHtml(id, html);
+        const base = seriesName(result.name);
+        const [seasonsRes, meta] = await Promise.all([
+          (async () => {
+            try {
+              const sHtml = await fetchHtml(`${ANIKOTO}/filter?keyword=${encodeURIComponent(base)}`);
+              const listSec = sliceBetween(sHtml, 'id="list-items"', ['class="pre-pagination"', '<nav class="navigation"', '<aside', '<footer']);
+              return parseItemCards(listSec).filter((s) => seriesName(s.name).toLowerCase() === base.toLowerCase());
+            } catch {
+              return [];
+            }
+          })(),
+          fetchAniListMeta(result.name),
+        ]);
+        result.seasons = seasonsRes;
+        if (meta) {
+          result.titleEnglish = meta.titleEnglish;
+          result.titleJapanese = meta.titleJapanese;
+          result.titleRomaji = meta.titleRomaji;
+          if (meta.bannerImage) result.banner = meta.bannerImage;
+          if (meta.trailerId) {
+            result.trailerId = meta.trailerId;
+            result.trailerSite = meta.trailerSite;
+          }
+          if ((!result.desc || result.desc.length < 80) && meta.aniDesc) result.desc = meta.aniDesc;
+          if (!result.premiere && meta.seasonYear) result.premiere = String(meta.seasonYear);
+        }
+        return json(result, 200, { 'Cache-Control': 'public, max-age=300' });
+      } catch (err) {
+        return json({ error: err?.message || 'Detail unavailable' }, 502);
+      }
+    }
+
+    if (route === 'meta' && method === 'GET') {
+      const title = (url.searchParams.get('title') || '').trim();
+      if (!title) return json(null);
+      return json(await fetchAniListMeta(title), 200, { 'Cache-Control': 'public, max-age=3600' });
     }
 
     return json({ error: 'Endpoint not available on static edge deployment' }, 404);
