@@ -14,16 +14,13 @@ interface TrailerBannerProps {
 }
 
 /**
- * Plays a full-bleed, zero-black-bar HD looping trailer in the Detail banner.
- * Prefers native <video> + hls.js when a direct streamUrl is available;
- * otherwise plays the official AniList YouTube trailer scaled edge-to-edge
- * beneath the bottom fade gradient.
+ * Displays a crisp, full-resolution HD banner with smooth motion and bottom fade,
+ * upgrading to zero-overlay native <video> + hls.js when a direct streamUrl is available.
+ * Never renders YouTube iframes (no YouTube logo, no play/pause icon, no black bars).
  */
 export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   animeId,
   ep,
-  titleName,
-  trailerId: propTrailerId,
   posterUrl,
   fallbackUrl,
   alt,
@@ -32,13 +29,9 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [ready, setReady] = useState(false);
-  const [ytId, setYtId] = useState<string>(propTrailerId || '');
-  const [ytReady, setYtReady] = useState(false);
 
   useEffect(() => {
     setReady(false);
-    setYtReady(false);
-    setYtId(propTrailerId || '');
     let cancelled = false;
 
     const video = videoRef.current;
@@ -48,25 +41,12 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
       video.playsInline = true;
     }
 
-    if (!propTrailerId) {
-      const lookup = (titleName || alt || '').trim();
-      if (lookup) {
-        api.meta(lookup)
-          .then((m) => {
-            if (!cancelled && m?.trailerId) setYtId(m.trailerId);
-          })
-          .catch(() => {});
-      }
-    }
-
     api.episode(animeId, ep)
       .then((res) => {
         if (cancelled || !res.streamUrl) return;
         const v = videoRef.current;
         if (!v) return;
 
-        setYtId('');
-        setYtReady(false);
         v.defaultMuted = true;
         v.muted = muted;
         v.playsInline = true;
@@ -126,17 +106,13 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [animeId, ep, propTrailerId, titleName, alt]);
+  }, [animeId, ep]);
 
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.muted = muted;
     }
   }, [muted]);
-
-  const ytSrc = ytId
-    ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&mute=${muted ? 1 : 0}&loop=1&playlist=${encodeURIComponent(ytId)}&controls=0&modestbranding=1&rel=0&playsinline=1&iv_load_policy=3&disablekb=1&fs=0&showinfo=0`
-    : '';
 
   return (
     <>
@@ -149,17 +125,6 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
           }
         }}
       />
-      {ytSrc && !ready && (
-        <iframe
-          key={`${ytId}-${muted ? 'm' : 'u'}`}
-          className={`detail-trailer-iframe ${ytReady ? 'is-ready' : ''}`}
-          src={ytSrc}
-          title={`${alt} trailer`}
-          allow="autoplay; encrypted-media"
-          referrerPolicy="strict-origin-when-cross-origin"
-          onLoad={() => window.setTimeout(() => setYtReady(true), 1200)}
-        />
-      )}
       <video
         ref={videoRef}
         className={`detail-trailer-video ${ready ? 'is-ready' : ''}`}
