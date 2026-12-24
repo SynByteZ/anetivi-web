@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { api } from '../api';
+import { api, type EpisodePreview } from '../api';
+import { SpritePreview } from './SpritePreview';
 
 interface TrailerBannerProps {
   animeId: string;
@@ -14,9 +15,10 @@ interface TrailerBannerProps {
 }
 
 /**
- * Plays a clean, zero-overlay, edge-to-edge looping preview in the Detail banner
- * using native <video> + hls.js. Never renders YouTube iframes so YouTube play/pause
- * buttons and logos never appear.
+ * Plays a clean, zero-overlay, edge-to-edge looping preview in the Detail banner.
+ * Uses native <video> + hls.js when a direct streamUrl is available (local Playwright backend),
+ * or instant episode storyboard frames (SpritePreview) on Cloudflare Pages — zero YouTube UI,
+ * zero pause buttons, zero logos, and zero black bars.
  */
 export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   animeId,
@@ -29,9 +31,11 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [ready, setReady] = useState(false);
+  const [preview, setPreview] = useState<EpisodePreview | null>(null);
 
   useEffect(() => {
     setReady(false);
+    setPreview(null);
     let cancelled = false;
 
     const video = videoRef.current;
@@ -43,7 +47,11 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
 
     api.episode(animeId, ep)
       .then((res) => {
-        if (cancelled || !res.streamUrl) return;
+        if (cancelled) return;
+        if (res.preview?.spriteUrl && res.preview.frames?.length) {
+          setPreview(res.preview);
+        }
+        if (!res.streamUrl) return;
         const v = videoRef.current;
         if (!v) return;
 
@@ -131,6 +139,9 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
           }
         }}
       />
+      {preview && !ready && (
+        <SpritePreview preview={preview} className="detail-trailer-sprite" intervalMs={800} />
+      )}
       <video
         ref={videoRef}
         className={`detail-trailer-video ${ready ? 'is-ready' : ''}`}

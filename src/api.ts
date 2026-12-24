@@ -21,6 +21,11 @@ export interface SubtitleTrack {
   default?: boolean;
 }
 
+export interface EpisodePreview {
+  spriteUrl: string;
+  frames: { x: number; y: number; w: number; h: number }[];
+}
+
 export interface EpisodeResponse {
   options: EpisodeServerOption[];
   selectedIndex?: number;
@@ -29,6 +34,7 @@ export interface EpisodeResponse {
   headers?: { referer?: string; origin?: string };
   tracks?: SubtitleTrack[];
   episodeCount?: number;
+  preview?: EpisodePreview | null;
   error?: string;
 }
 

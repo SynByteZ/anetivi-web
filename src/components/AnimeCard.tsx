@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { api } from '../api';
+import { api, type EpisodePreview } from '../api';
+import { SpritePreview } from './SpritePreview';
 import type { AnimeTitle, PlaybackProgress } from '../types';
 import { displayTitle, imgSrc } from '../store';
 
@@ -28,8 +29,9 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
   const [src, setSrc] = useState(() => imgSrc(title, preferBanner));
   const [broken, setBroken] = useState(false);
 
-  // Disney+ Hotstar style hover trailer preview (native <video> only — zero YouTube play/pause icons or logos)
+  // Disney+ Hotstar style hover trailer preview (native <video> or zero-chrome episode sprite frames)
   const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [previewSprite, setPreviewSprite] = useState<EpisodePreview | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const hoverTimerRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -53,6 +55,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
     }
     setPreviewReady(false);
     setPreviewUrl('');
+    setPreviewSprite(null);
   };
 
   useEffect(() => () => stopPreview(), []);
@@ -103,16 +106,21 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
   const handlePointerEnter = () => {
     activeHoverRef.current = true;
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    // Trigger preview in 80ms (< 100ms) using native HLS stream when available
+    // Trigger preview in 80ms (< 100ms) — zero YouTube UI/logos
     hoverTimerRef.current = window.setTimeout(() => {
       if (!activeHoverRef.current) return;
       api.episode(title.id, ep || 1)
         .then((res) => {
-          if (!activeHoverRef.current || !res.streamUrl) return;
-          const p = new URLSearchParams({ url: res.streamUrl });
-          if (res.headers?.referer) p.set('referer', res.headers.referer);
-          if (res.headers?.origin) p.set('origin', res.headers.origin);
-          setPreviewUrl(`/api/proxy?${p.toString()}`);
+          if (!activeHoverRef.current) return;
+          if (res.streamUrl) {
+            const p = new URLSearchParams({ url: res.streamUrl });
+            if (res.headers?.referer) p.set('referer', res.headers.referer);
+            if (res.headers?.origin) p.set('origin', res.headers.origin);
+            setPreviewSprite(null);
+            setPreviewUrl(`/api/proxy?${p.toString()}`);
+          } else if (res.preview?.spriteUrl && res.preview.frames?.length) {
+            setPreviewSprite(res.preview);
+          }
         })
         .catch(() => {});
     }, 80);
@@ -154,6 +162,14 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
                 setBroken(true);
               }
             }}
+          />
+        )}
+        {previewSprite && !previewUrl && (
+          <SpritePreview
+            preview={previewSprite}
+            className="card-preview-sprite"
+            intervalMs={520}
+            onReady={() => { if (activeHoverRef.current) setPreviewReady(true); }}
           />
         )}
         {previewUrl && (
