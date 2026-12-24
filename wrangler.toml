@@ -1,0 +1,8 @@
+name = "anetivi"
+compatibility_date = "2025-12-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "anetivi-db"
+database_id = "07e0117a-c103-41fb-ae20-c7e8730cc4fa"
