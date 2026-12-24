@@ -341,7 +341,11 @@ async function fetchAniListMeta(rawTitle) {
     }`;
     const r = await fetch('https://graphql.anilist.co', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': UA,
+      },
       body: JSON.stringify({ query, variables: { search } }),
     });
     if (!r.ok) return null;
@@ -707,6 +711,108 @@ export async function onRequest(context) {
       const title = (url.searchParams.get('title') || '').trim();
       if (!title) return json(null);
       return json(await fetchAniListMeta(title), 200, { 'Cache-Control': 'public, max-age=3600' });
+    }
+
+    // --- Episode Server Resolver (pure HTTP AJAX, no Playwright needed) ---
+    if (pathParts[0] === 'episode' && pathParts[1] && pathParts[2] && method === 'GET') {
+      const id = pathParts[1];
+      const ep = Math.max(1, parseInt(pathParts[2], 10) || 1);
+      if (!/^[A-Za-z0-9_-]{1,180}$/.test(id)) return json({ error: 'Invalid title ID' }, 400);
+      const reqVersion = (url.searchParams.get('version') || '').toUpperCase();
+      const reqServer = (url.searchParams.get('server') || '').toLowerCase();
+      const ajaxHeaders = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'X-Requested-With': 'XMLHttpRequest',
+        Referer: `${ANIKOTO}/watch/${id}/ep-${ep}`,
+      };
+      try {
+        const watchHtml = await fetchHtml(`${ANIKOTO}/watch/${id}/ep-${ep}`);
+        const showIdMatch = watchHtml.match(/id="w-main"[^>]*data-id="(\d+)"/i)
+          || watchHtml.match(/data-id="(\d+)"/i);
+        if (!showIdMatch) return json({ error: 'Show ID not found', options: [] }, 404);
+        const showId = showIdMatch[1];
+
+        const epListRes = await fetch(`${ANIKOTO}/ajax/episode/list/${encodeURIComponent(showId)}`, { headers: ajaxHeaders });
+        if (!epListRes.ok) throw new Error(`Episode list HTTP ${epListRes.status}`);
+        const epListJson = await epListRes.json();
+        const epListHtml = epListJson?.result || '';
+
+        // Count unique episode numbers accurately
+        const epNums = new Set();
+        const numRe = /data-num="(\d+)"/gi;
+        let nm;
+        while ((nm = numRe.exec(epListHtml)) !== null) {
+          epNums.add(parseInt(nm[1], 10));
+        }
+        const episodeCount = epNums.size || 0;
+
+        // Find data-ids for the requested episode
+        const epRegex = new RegExp(`data-num="${ep}"[^>]*data-ids="([^"]+)"`, 'i');
+        const epMatch = epListHtml.match(epRegex)
+          || epListHtml.match(new RegExp(`data-ids="([^"]+)"[^>]*data-num="${ep}"`, 'i'));
+        if (!epMatch) {
+          return json({ options: [], episodeCount, error: `Episode ${ep} not available` }, 404);
+        }
+        const dataIds = decodeEntities(epMatch[1]);
+
+        const srvListRes = await fetch(`${ANIKOTO}/ajax/server/list?servers=${encodeURIComponent(dataIds)}`, { headers: ajaxHeaders });
+        if (!srvListRes.ok) throw new Error(`Server list HTTP ${srvListRes.status}`);
+        const srvListJson = await srvListRes.json();
+        const srvHtml = srvListJson?.result || '';
+
+        // Parse SUB and DUB server options
+        const options = [];
+        const typeBlocks = srvHtml.split(/<div\s+class="type"\s+data-type="/i).slice(1);
+        for (const block of typeBlocks) {
+          const ver = block.slice(0, block.indexOf('"')).toUpperCase() === 'DUB' ? 'DUB' : 'SUB';
+          const liRe = /<li\b[^>]*data-link-id="([^"]+)"[^>]*>([\s\S]*?)<\/li>/gi;
+          let lm;
+          while ((lm = liRe.exec(block)) !== null) {
+            options.push({
+              version: ver,
+              server: stripTags(lm[2]),
+              linkId: decodeEntities(lm[1]),
+              active: false,
+            });
+          }
+        }
+        if (!options.length) {
+          return json({ options: [], episodeCount, error: 'No servers found for this episode' }, 404);
+        }
+
+        let selectedIndex = -1;
+        if (reqVersion && reqServer) {
+          selectedIndex = options.findIndex(
+            (o) => o.version === reqVersion && o.server.toLowerCase() === reqServer
+          );
+        }
+        if (selectedIndex < 0 && reqVersion) {
+          selectedIndex = options.findIndex((o) => o.version === reqVersion);
+        }
+        if (selectedIndex < 0) selectedIndex = 0;
+        options[selectedIndex].active = true;
+
+        const chosen = options[selectedIndex];
+        const srvGetRes = await fetch(`${ANIKOTO}/ajax/server?get=${encodeURIComponent(chosen.linkId)}`, { headers: ajaxHeaders });
+        if (!srvGetRes.ok) throw new Error(`Server resolve HTTP ${srvGetRes.status}`);
+        const srvGetJson = await srvGetRes.json();
+        const embedUrl = srvGetJson?.result?.url || '';
+        const publicOptions = options.map(({ version, server, active }) => ({ version, server, active }));
+
+        return json(
+          {
+            options: publicOptions,
+            selectedIndex,
+            embedUrl,
+            episodeCount,
+            skipData: srvGetJson?.result?.skip_data || null,
+          },
+          200,
+          { 'Cache-Control': 'public, max-age=180' }
+        );
+      } catch (err) {
+        return json({ error: err?.message || 'Episode resolver failed', options: [] }, 502);
+      }
     }
 
     return json({ error: 'Endpoint not available on static edge deployment' }, 404);

@@ -980,6 +980,8 @@ export const App: React.FC = () => {
             <TrailerBanner
               animeId={selected.id}
               ep={episode}
+              titleName={selected.titleEnglish || selected.name}
+              trailerId={selected.trailerId}
               posterUrl={imgSrc(selected, true)}
               fallbackUrl={imgSrc(selected, false)}
               alt={displayTitle(selected, state.titleLang)}

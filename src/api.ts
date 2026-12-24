@@ -25,10 +25,22 @@ export interface EpisodeResponse {
   options: EpisodeServerOption[];
   selectedIndex?: number;
   streamUrl?: string;
+  embedUrl?: string;
   headers?: { referer?: string; origin?: string };
   tracks?: SubtitleTrack[];
   episodeCount?: number;
   error?: string;
+}
+
+export interface AniMeta {
+  titleEnglish?: string;
+  titleJapanese?: string;
+  titleRomaji?: string;
+  aniDesc?: string;
+  bannerImage?: string;
+  seasonYear?: number | null;
+  trailerId?: string;
+  trailerSite?: string;
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -63,6 +75,46 @@ async function postJson<T>(url: string, body: unknown, method = 'POST'): Promise
 }
 
 const episodeMemCache = new Map<string, { at: number; data: EpisodeResponse }>();
+const metaMemCache = new Map<string, AniMeta | null>();
+
+async function fetchAniListDirect(title: string): Promise<AniMeta | null> {
+  const cleaned = title
+    .replace(/\s+(?:season\s+\d+|\d+(?:st|nd|rd|th)\s+season)(?:\s*[:–-].*)?$/i, '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .trim() || title;
+  try {
+    const res = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        query: `query($search: String) {
+          Media(search: $search, type: ANIME) {
+            title { english romaji native }
+            bannerImage
+            seasonYear
+            trailer { id site }
+          }
+        }`,
+        variables: { search: cleaned },
+      }),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const m = json?.data?.Media;
+    if (!m) return null;
+    return {
+      titleEnglish: m.title?.english || m.title?.romaji || title,
+      titleJapanese: m.title?.native || m.title?.romaji || title,
+      titleRomaji: m.title?.romaji || title,
+      bannerImage: m.bannerImage || '',
+      seasonYear: m.seasonYear || null,
+      trailerId: m.trailer?.site === 'youtube' ? m.trailer.id : '',
+      trailerSite: m.trailer?.site || '',
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const api = {
   me: () => fetch('/api/auth/me', { credentials: 'same-origin' }).then((r) => r.json() as Promise<AuthResponse>),
@@ -81,12 +133,29 @@ export const api = {
     return getJson<SearchResponse>(`/api/search?${q.toString()}`);
   },
   detail: (id: string) => getJson<AnimeTitle>(`/api/detail/${encodeURIComponent(id)}`),
+  meta: async (title: string): Promise<AniMeta | null> => {
+    const key = (title || '').trim().toLowerCase();
+    if (!key) return null;
+    if (metaMemCache.has(key)) return metaMemCache.get(key) || null;
+    let data: AniMeta | null = null;
+    try {
+      data = await getJson<AniMeta | null>(`/api/meta?title=${encodeURIComponent(title)}`);
+    } catch {
+      data = null;
+    }
+    if (!data?.trailerId) {
+      const direct = await fetchAniListDirect(title);
+      if (direct) data = { ...(data || {}), ...direct };
+    }
+    metaMemCache.set(key, data);
+    return data;
+  },
   schedule: (from: number, until: number) =>
     getJson<{ items: ScheduleItem[] }>(`/api/schedule?from=${Math.floor(from)}&until=${Math.floor(until)}`),
   episode: async (id: string, ep: number, version?: string, server?: string): Promise<EpisodeResponse> => {
     const key = `${id}:${ep}:${version || ''}:${server || ''}`;
     const hit = episodeMemCache.get(key);
-    if (hit && Date.now() - hit.at < 300000 && hit.data.streamUrl) {
+    if (hit && Date.now() - hit.at < 300000 && (hit.data.streamUrl || hit.data.embedUrl)) {
       return hit.data;
     }
     const q = new URLSearchParams();
@@ -94,7 +163,7 @@ export const api = {
     if (server) q.set('server', server);
     const qs = q.toString();
     const data = await getJson<EpisodeResponse>(`/api/episode/${encodeURIComponent(id)}/${ep}${qs ? `?${qs}` : ''}`);
-    if (data.streamUrl) {
+    if (data.streamUrl || data.embedUrl) {
       episodeMemCache.set(key, { at: Date.now(), data });
     }
     return data;

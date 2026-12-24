@@ -5,6 +5,8 @@ import { api } from '../api';
 interface TrailerBannerProps {
   animeId: string;
   ep: number;
+  titleName?: string;
+  trailerId?: string;
   posterUrl: string;
   fallbackUrl: string;
   alt: string;
@@ -12,13 +14,15 @@ interface TrailerBannerProps {
 }
 
 /**
- * Plays a clean, zero-overlay, edge-to-edge looping preview in the Detail banner
- * using native <video> + hls.js. Explicitly sets defaultMuted/muted before play()
- * so strict browser autoplay policies allow instant playback.
+ * Plays a clean, zero-overlay, edge-to-edge looping preview in the Detail banner.
+ * Uses native <video> + hls.js when a direct streamUrl is available (local Playwright backend),
+ * and seamlessly falls back to the official muted looping YouTube trailer (AniList) on static/edge deploys.
  */
 export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   animeId,
   ep,
+  titleName,
+  trailerId: propTrailerId,
   posterUrl,
   fallbackUrl,
   alt,
@@ -27,9 +31,13 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [ready, setReady] = useState(false);
+  const [ytId, setYtId] = useState<string>(propTrailerId || '');
+  const [ytReady, setYtReady] = useState(false);
 
   useEffect(() => {
     setReady(false);
+    setYtReady(false);
+    setYtId(propTrailerId || '');
     let cancelled = false;
 
     const video = videoRef.current;
@@ -39,12 +47,29 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
       video.playsInline = true;
     }
 
+    const loadYoutubeFallback = () => {
+      if (cancelled || propTrailerId) return;
+      const lookup = (titleName || alt || '').trim();
+      if (!lookup) return;
+      api.meta(lookup)
+        .then((m) => {
+          if (!cancelled && m?.trailerId) setYtId(m.trailerId);
+        })
+        .catch(() => {});
+    };
+
+    // Start YouTube trailer lookup immediately so it plays fast if no direct stream exists
+    loadYoutubeFallback();
+
     api.episode(animeId, ep)
       .then((res) => {
         if (cancelled || !res.streamUrl) return;
         const v = videoRef.current;
         if (!v) return;
 
+        // Direct stream available — prefer native video over YouTube iframe
+        setYtId('');
+        setYtReady(false);
         v.defaultMuted = true;
         v.muted = muted;
         v.playsInline = true;
@@ -67,7 +92,6 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
               if (!cancelled) setReady(true);
             })
             .catch(() => {
-              // Ensure muted retry in case browser blocked unmuted autoplay
               v.muted = true;
               v.play()
                 .then(() => {
@@ -111,13 +135,17 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [animeId, ep]);
+  }, [animeId, ep, propTrailerId, titleName, alt]);
 
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.muted = muted;
     }
   }, [muted]);
+
+  const ytSrc = ytId
+    ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&mute=${muted ? 1 : 0}&loop=1&playlist=${encodeURIComponent(ytId)}&controls=0&modestbranding=1&rel=0&playsinline=1&iv_load_policy=3&disablekb=1&fs=0&showinfo=0`
+    : '';
 
   return (
     <>
@@ -130,6 +158,17 @@ export const TrailerBanner: React.FC<TrailerBannerProps> = ({
           }
         }}
       />
+      {ytSrc && !ready && (
+        <iframe
+          key={`${ytId}-${muted ? 'm' : 'u'}`}
+          className={`detail-trailer-iframe ${ytReady ? 'is-ready' : ''}`}
+          src={ytSrc}
+          title={`${alt} trailer`}
+          allow="autoplay; encrypted-media"
+          referrerPolicy="strict-origin-when-cross-origin"
+          onLoad={() => window.setTimeout(() => setYtReady(true), 250)}
+        />
+      )}
       <video
         ref={videoRef}
         className={`detail-trailer-video ${ready ? 'is-ready' : ''}`}

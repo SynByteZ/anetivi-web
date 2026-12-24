@@ -64,6 +64,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
   const hlsRef = useRef<Hls | null>(null);
   const [servers, setServers] = useState<EpisodeServerOption[]>([]);
   const [resolvedStream, setResolvedStream] = useState<{ url: string; referer?: string; origin?: string } | null>(null);
+  const [embedUrl, setEmbedUrl] = useState<string>('');
   const [tracks, setTracks] = useState<SubtitleTrack[]>([]);
   const [activeTrackIdx, setActiveTrackIdx] = useState<number>(-1);
   const [detectedEpCount, setDetectedEpCount] = useState<number>(0);
@@ -208,6 +209,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
 
   const resolveOnlineServer = (version?: string, server?: string) => {
     setResolvedStream(null);
+    setEmbedUrl('');
     setStatus(server ? `Loading ${server}…` : 'Finding servers…');
     api.episode(title.id, episode, version, server)
       .then((res) => {
@@ -227,12 +229,17 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
           setActiveServerIdx(res.selectedIndex);
         }
         if (res.streamUrl) {
+          setEmbedUrl('');
           setResolvedStream({
             url: res.streamUrl,
             referer: res.headers?.referer,
             origin: res.headers?.origin,
           });
           setStatus('Opening video…');
+        } else if (res.embedUrl) {
+          setResolvedStream(null);
+          setEmbedUrl(res.embedUrl);
+          setStatus('');
         } else {
           setStatus('No playable stream returned for this server. Try another server or attach a stream.');
         }
@@ -502,47 +509,59 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
         </div>
 
         <div className="player-stage">
-          <video
-            ref={videoRef}
-            className="player-video"
-            controls
-            playsInline
-            crossOrigin="anonymous"
-            onPlay={() => { setPlaying(true); sendRoomSync('play'); }}
-            onPause={() => { setPlaying(false); persistProgress(); sendRoomSync('pause'); }}
-            onSeeked={() => sendRoomSync('seek')}
-            onTimeUpdate={(e) => {
-              const v = e.currentTarget;
-              setCurrentTime(v.currentTime);
-              setDuration(v.duration || 0);
-              if (Date.now() - lastSavedAt.current > 4000) {
-                persistProgress(false);
-              }
-            }}
-            onEnded={() => {
-              persistProgress(true);
-              if (autoNext && episode < totalEps) {
-                const nextEp = episode + 1;
-                sendRoomSync('episode', { episode: nextEp, animeId: title.id, animeTitle: shownTitle });
-                onEpisodeChange(nextEp);
-              }
-            }}
-          >
-            {tracks.filter((tr) => tr.file.startsWith('https://')).map((tr, i) => {
-              const tp = new URLSearchParams({ url: tr.file });
-              if (streamReferer) tp.set('referer', streamReferer);
-              if (streamOrigin) tp.set('origin', streamOrigin);
-              return (
-                <track
-                  key={`${tr.file}-${i}`}
-                  kind="subtitles"
-                  label={tr.label}
-                  src={`/api/proxy?${tp.toString()}`}
-                  default={i === activeTrackIdx}
-                />
-              );
-            })}
-          </video>
+          {!activeCustom && !resolvedStream?.url && embedUrl ? (
+            <iframe
+              key={embedUrl}
+              className="player-embed-frame"
+              src={embedUrl}
+              title={`${shownTitle} Episode ${episode}`}
+              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          ) : (
+            <video
+              ref={videoRef}
+              className="player-video"
+              controls
+              playsInline
+              crossOrigin="anonymous"
+              onPlay={() => { setPlaying(true); sendRoomSync('play'); }}
+              onPause={() => { setPlaying(false); persistProgress(); sendRoomSync('pause'); }}
+              onSeeked={() => sendRoomSync('seek')}
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                setCurrentTime(v.currentTime);
+                setDuration(v.duration || 0);
+                if (Date.now() - lastSavedAt.current > 4000) {
+                  persistProgress(false);
+                }
+              }}
+              onEnded={() => {
+                persistProgress(true);
+                if (autoNext && episode < totalEps) {
+                  const nextEp = episode + 1;
+                  sendRoomSync('episode', { episode: nextEp, animeId: title.id, animeTitle: shownTitle });
+                  onEpisodeChange(nextEp);
+                }
+              }}
+            >
+              {tracks.filter((tr) => tr.file.startsWith('https://')).map((tr, i) => {
+                const tp = new URLSearchParams({ url: tr.file });
+                if (streamReferer) tp.set('referer', streamReferer);
+                if (streamOrigin) tp.set('origin', streamOrigin);
+                return (
+                  <track
+                    key={`${tr.file}-${i}`}
+                    kind="subtitles"
+                    label={tr.label}
+                    src={`/api/proxy?${tp.toString()}`}
+                    default={i === activeTrackIdx}
+                  />
+                );
+              })}
+            </video>
+          )}
           {status && (
             <div className="player-status" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', background: 'rgba(5,5,10,0.72)', color: '#fff', pointerEvents: 'none', padding: 20, textAlign: 'center' }}>
               {status}
