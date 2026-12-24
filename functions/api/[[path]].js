@@ -800,61 +800,6 @@ export async function onRequest(context) {
         const embedUrl = srvGetJson?.result?.url || '';
         const publicOptions = options.map(({ version, server, active }) => ({ version, server, active }));
 
-        // Fetch instant, zero-chrome episode storyboard sprite sheet (no YouTube UI/logos)
-        let preview = null;
-        if (embedUrl && embedUrl.includes('megaplay.buzz')) {
-          try {
-            const mpHeaders = {
-              'User-Agent': ajaxHeaders['User-Agent'],
-              Referer: `${ANIKOTO}/`,
-            };
-            const mpRes = await fetch(embedUrl, { headers: mpHeaders });
-            if (mpRes.ok) {
-              const mpHtml = await mpRes.text();
-              const realId = mpHtml.match(/data-id="([^"]+)"/)?.[1];
-              if (realId) {
-                const gsRes = await fetch(`https://megaplay.buzz/stream/getSources?id=${encodeURIComponent(realId)}`, {
-                  headers: { ...mpHeaders, 'X-Requested-With': 'XMLHttpRequest', Referer: embedUrl },
-                });
-                if (gsRes.ok) {
-                  const gs = await gsRes.json();
-                  const thumbTrack = (gs.tracks || []).find((t) => t.kind === 'thumbnails' && t.file);
-                  if (thumbTrack?.file) {
-                    const vttRes = await fetch(thumbTrack.file, { headers: { Referer: 'https://megaplay.buzz/' } });
-                    if (vttRes.ok) {
-                      const vtt = await vttRes.text();
-                      const base = thumbTrack.file.slice(0, thumbTrack.file.lastIndexOf('/') + 1);
-                      const frames = [];
-                      const fRe = /([^\s#]+\.(?:webp|jpg|jpeg|png))#xywh=(\d+),(\d+),(\d+),(\d+)/gi;
-                      let fm;
-                      let firstFile = '';
-                      while ((fm = fRe.exec(vtt)) !== null && frames.length < 48) {
-                        if (!firstFile) firstFile = fm[1];
-                        if (fm[1] !== firstFile) break;
-                        frames.push({
-                          x: parseInt(fm[2], 10),
-                          y: parseInt(fm[3], 10),
-                          w: parseInt(fm[4], 10),
-                          h: parseInt(fm[5], 10),
-                        });
-                      }
-                      if (firstFile && frames.length >= 2) {
-                        const rawSprite = new URL(firstFile, base).toString();
-                        preview = {
-                          spriteUrl: `/api/img-proxy?url=${encodeURIComponent(rawSprite)}`,
-                          frames,
-                        };
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          } catch {
-            // Optional preview — never block episode playback
-          }
-        }
-
         return json(
           {
             options: publicOptions,
@@ -862,40 +807,12 @@ export async function onRequest(context) {
             embedUrl,
             episodeCount,
             skipData: srvGetJson?.result?.skip_data || null,
-            preview,
           },
           200,
           { 'Cache-Control': 'public, max-age=180' }
         );
       } catch (err) {
         return json({ error: err?.message || 'Episode resolver failed', options: [] }, 502);
-      }
-    }
-
-    // --- Cached Image Proxy for Episode Sprite Previews ---
-    if (route === 'img-proxy' && method === 'GET') {
-      const target = (url.searchParams.get('url') || '').trim();
-      if (!target.startsWith('https://')) return json({ error: 'Invalid URL' }, 400);
-      try {
-        const up = await fetch(target, {
-          headers: {
-            'User-Agent': UA,
-            Referer: 'https://megaplay.buzz/',
-          },
-        });
-        if (!up.ok) return new Response('Upstream error', { status: up.status });
-        const ct = up.headers.get('content-type') || '';
-        if (!ct.startsWith('image/')) return new Response('Not an image', { status: 400 });
-        return new Response(up.body, {
-          status: 200,
-          headers: {
-            'Content-Type': ct,
-            'Cache-Control': 'public, max-age=86400, immutable',
-            'Access-Control-Allow-Origin': '*',
-          },
-        });
-      } catch {
-        return new Response('Proxy error', { status: 502 });
       }
     }
 
