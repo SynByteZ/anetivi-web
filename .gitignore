@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+server/anetivi.db
+server/anetivi.db-*
+server/comments.json
+server/stream_cache.json
+.DS_Store
+Thumbs.db
